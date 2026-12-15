@@ -1,0 +1,28 @@
+# Binaries for programs and plugins
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+
+# Test binary, built with `go test -c`
+*.test
+
+# Output of the go coverage tool
+*.out
+
+# Environment / secrets
+.env
+.env.local
+.env.*
+!.env.example
+
+# IDE / OS files
+.vscode/
+.DS_Store
+Thumbs.db.md
+
+frontend/node_modules/
+frontend/dist/
+
+UPTIME_MONITOR_BLUEPRINT.md
