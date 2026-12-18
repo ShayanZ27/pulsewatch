@@ -15,11 +15,13 @@ const maxMonitorBodyBytes = 1 << 20 // 1 MiB
 
 type Handler struct {
 	store MonitorStore
+	sched MonitorScheduler
 }
 
-func NewHandler(store MonitorStore) *Handler {
+func NewHandler(store MonitorStore, sched MonitorScheduler) *Handler {
 	return &Handler{
 		store: store,
+		sched: sched,
 	}
 }
 
@@ -60,6 +62,10 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 		log.Printf("Create monitor error: %v", err)
 		httpx.WriteError(w, http.StatusInternalServerError, "internal server error")
 		return
+	}
+
+	if h.sched != nil {
+		h.sched.Add(created)
 	}
 
 	httpx.WriteJSON(w, http.StatusCreated, created)
@@ -170,6 +176,10 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if h.sched != nil {
+		h.sched.Restart(updated)
+	}
+
 	httpx.WriteJSON(w, http.StatusOK, updated)
 }
 
@@ -211,6 +221,10 @@ func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 		log.Printf("Delete monitor error: %v", err)
 		httpx.WriteError(w, http.StatusInternalServerError, "internal server error")
 		return
+	}
+
+	if h.sched != nil {
+		h.sched.Remove(id)
 	}
 
 	w.WriteHeader(http.StatusNoContent)

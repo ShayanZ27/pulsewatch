@@ -9,6 +9,7 @@ import (
 
 	"github.com/ShayanZ27/pulsewatch/internal/auth"
 	"github.com/ShayanZ27/pulsewatch/internal/monitor"
+	"github.com/ShayanZ27/pulsewatch/internal/scheduler"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/joho/godotenv"
 )
@@ -57,11 +58,18 @@ func main() {
 	}
 	log.Println("Database schema initialized")
 
+	prober := scheduler.NewProber()
+	sched := scheduler.NewScheduler(monitorStore, prober)
+	if err := sched.StartAll(ctx); err != nil {
+		log.Fatalf("scheduler startup failed: %v", err)
+	}
+	defer sched.Stop()
+
 	app := &application{
 		pool:           pool,
 		jwtSecret:      jwtSecret,
 		authHandler:    auth.NewHandler(authStore, jwtSecret),
-		monitorHandler: monitor.NewHandler(monitorStore),
+		monitorHandler: monitor.NewHandler(monitorStore, sched),
 	}
 
 	srv := &http.Server{

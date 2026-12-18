@@ -204,3 +204,61 @@ func (s *PostgresStore) Delete(ctx context.Context, id int) error {
 	}
 	return nil
 }
+
+func (s *PostgresStore) ListActive(ctx context.Context) ([]Monitor, error) {
+	query := `
+	SELECT id, user_id, name, url, interval_sec, timeout_ms, is_active, webhook_url, created_at
+	FROM monitors
+	WHERE is_active = TRUE
+	ORDER BY id ASC`
+
+	rows, err := s.pool.Query(ctx, query)
+	if err != nil {
+		return nil, fmt.Errorf("ListActive monitors: %w", err)
+	}
+	defer rows.Close()
+
+	monitors := make([]Monitor, 0)
+	for rows.Next() {
+		var m Monitor
+		if err := rows.Scan(
+			&m.ID,
+			&m.UserID,
+			&m.Name,
+			&m.URL,
+			&m.IntervalSec,
+			&m.TimeoutMs,
+			&m.IsActive,
+			&m.WebhookURL,
+			&m.CreatedAt,
+		); err != nil {
+			return nil, fmt.Errorf("ListActive scan: %w", err)
+		}
+		monitors = append(monitors, m)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("ListActive rows: %w", err)
+	}
+	return monitors, nil
+}
+
+func (s *PostgresStore) RecordCheck(ctx context.Context, result CheckResult) error {
+	query := `
+	INSERT INTO check_results (monitor_id, status_code, is_up, latency_ms, error_message, checked_at)
+	VALUES ($1, $2, $3, $4, $5, $6)`
+
+	_, err := s.pool.Exec(
+		ctx,
+		query,
+		result.MonitorID,
+		result.StatusCode,
+		result.IsUp,
+		result.LatencyMs,
+		result.ErrorMessage,
+		result.CheckedAt,
+	)
+	if err != nil {
+		return fmt.Errorf("RecordCheck: %w", err)
+	}
+	return nil
+}

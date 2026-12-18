@@ -162,7 +162,15 @@ type MonitorStore interface {
 	InitSchema(ctx context.Context) error
 	Create(ctx context.Context, m Monitor) (Monitor, error)
 	ListByUser(ctx context.Context, userID int) ([]MonitorSummary, error)
+	ListActive(ctx context.Context) ([]Monitor, error)
 	GetByID(ctx context.Context, id int) (Monitor, error)
 	Update(ctx context.Context, m Monitor) (Monitor, error)
 	Delete(ctx context.Context, id int) error
+	RecordCheck(ctx context.Context, result CheckResult) error
+}
+
+type MonitorScheduler interface {
+	Add(m Monitor)
+	Remove(monitorID int)
+	Restart(m Monitor)
 }
