@@ -6,10 +6,12 @@ import (
 	"log"
 	"net/http"
 	"strings"
-	"github.com/ShayanZ27/pulsewatch/internal/httpx"
 
+	"github.com/ShayanZ27/pulsewatch/internal/httpx"
 	"golang.org/x/crypto/bcrypt"
 )
+
+const maxAuthBodyBytes = 1 << 20 // 1 MiB
 
 type AuthReq struct {
 	Email    string `json:"email"`
@@ -33,13 +35,13 @@ func NewHandler(store *Store, jwtSecret string) *Handler {
 }
 
 func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxAuthBodyBytes)
+
 	var req AuthReq
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
-	err := dec.Decode(&req)
-
-	if err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, err.Error())
+	if err := dec.Decode(&req); err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
 
@@ -72,13 +74,13 @@ func (h *Handler) Register(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, maxAuthBodyBytes)
+
 	var req AuthReq
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
-	err := dec.Decode(&req)
-
-	if err != nil {
-		httpx.WriteError(w, http.StatusBadRequest, err.Error())
+	if err := dec.Decode(&req); err != nil {
+		httpx.WriteError(w, http.StatusBadRequest, "invalid request body")
 		return
 	}
 

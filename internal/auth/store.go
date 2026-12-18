@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strconv"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -22,8 +21,7 @@ func NewStore(pool *pgxpool.Pool) *Store {
 }
 
 func (s *Store) InitSchema(ctx context.Context) error {
-	query :=
-	`CREATE TABLE IF NOT EXISTS users (
+	query := `CREATE TABLE IF NOT EXISTS users (
 		id            SERIAL PRIMARY KEY,
 		email         TEXT UNIQUE NOT NULL,
 		password_hash TEXT NOT NULL,
@@ -32,7 +30,6 @@ func (s *Store) InitSchema(ctx context.Context) error {
 	);`
 
 	_, err := s.pool.Exec(ctx, query)
-
 	if err != nil {
 		return fmt.Errorf("Users InitSchema: %w", err)
 	}
@@ -40,40 +37,35 @@ func (s *Store) InitSchema(ctx context.Context) error {
 }
 
 func (s *Store) CreateUser(ctx context.Context, email, passwordHash string) (User, error) {
-	query :=
-	`INSERT INTO users (email, password_hash)
+	query := `INSERT INTO users (email, password_hash)
 	VALUES ($1, $2)
 	RETURNING id, email, role`
 
 	row := s.pool.QueryRow(ctx, query, email, passwordHash)
 
-	u := User{}
-	var id int
-	err := row.Scan(&id, &u.Email, &u.Role)
-	u.ID = strconv.Itoa(id)
+	var u User
+	err := row.Scan(&u.ID, &u.Email, &u.Role)
 
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
 		return User{}, fmt.Errorf("CreateUser: %w", ErrEmailExists)
 	}
 	if err != nil {
-		return u, fmt.Errorf("CreateUser: %w", err)
+		return User{}, fmt.Errorf("CreateUser: %w", err)
 	}
 
 	return u, nil
 }
 
 func (s *Store) FindByEmail(ctx context.Context, email string) (User, error) {
-	query := 
-	`SELECT id, email, password_hash, role
+	query := `SELECT id, email, password_hash, role
 	FROM users
 	WHERE email = $1`
 
 	row := s.pool.QueryRow(ctx, query, email)
-	u := User{}
-	var id int
-	err := row.Scan(&id, &u.Email, &u.PasswordHash, &u.Role)
-	u.ID = strconv.Itoa(id)
+
+	var u User
+	err := row.Scan(&u.ID, &u.Email, &u.PasswordHash, &u.Role)
 
 	if errors.Is(err, pgx.ErrNoRows) {
 		return User{}, fmt.Errorf("FindByEmail: %w", ErrInvalidCredentials)
@@ -84,4 +76,3 @@ func (s *Store) FindByEmail(ctx context.Context, email string) (User, error) {
 
 	return u, nil
 }
-

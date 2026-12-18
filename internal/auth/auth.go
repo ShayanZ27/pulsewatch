@@ -7,34 +7,34 @@ import (
 	"net/http"
 	"strings"
 	"time"
-	
+
 	"github.com/ShayanZ27/pulsewatch/internal/httpx"
 	"github.com/golang-jwt/jwt/v5"
 )
 
 type User struct {
-    ID 				string			`json:"id"`
-	Email 			string			`json:"email"`
-	PasswordHash 	string			`json:"-"`
-    Role 			string			`json:"role"`
+	ID           int    `json:"id"`
+	Email        string `json:"email"`
+	PasswordHash string `json:"-"`
+	Role         string `json:"role"`
 }
 
 var ErrEmailExists = errors.New("email already registered")
 var ErrInvalidCredentials = errors.New("invalid email or password")
 
 type Claims struct {
-    UserID string `json:"user_id"`
-    Role   string `json:"role"`
-    jwt.RegisteredClaims
+	UserID int    `json:"user_id"`
+	Role   string `json:"role"`
+	jwt.RegisteredClaims
 }
 
 func GenerateToken(secret string, user User) (string, error) {
 	now := time.Now()
-	claims := Claims {
+	claims := Claims{
 		UserID: user.ID,
-		Role: user.Role,
+		Role:   user.Role,
 		RegisteredClaims: jwt.RegisteredClaims{
-			IssuedAt: jwt.NewNumericDate(now),
+			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(now.Add(24 * time.Hour)),
 		},
 	}
@@ -59,12 +59,13 @@ func ParseToken(secret, tokenStr string) (User, error) {
 	}
 
 	return User{
-		ID: claims.UserID,
+		ID:   claims.UserID,
 		Role: claims.Role,
 	}, nil
 }
 
 type ctxKey string
+
 const userKey ctxKey = "auth_user"
 
 func UserFromContext(ctx context.Context) (User, bool) {
@@ -73,18 +74,18 @@ func UserFromContext(ctx context.Context) (User, bool) {
 }
 
 func Authenticate(secret string) func(http.Handler) http.Handler {
-	return func (next http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			header := r.Header.Get("Authorization")
 			token, found := strings.CutPrefix(header, "Bearer ")
 			if !found {
-				httpx.WriteError(w, http.StatusUnauthorized, "unauthorised")
+				httpx.WriteError(w, http.StatusUnauthorized, "unauthorized")
 				return
 			}
 
 			user, err := ParseToken(secret, token)
 			if err != nil {
-				httpx.WriteError(w, http.StatusUnauthorized, "unauthorised")
+				httpx.WriteError(w, http.StatusUnauthorized, "unauthorized")
 				return
 			}
 
