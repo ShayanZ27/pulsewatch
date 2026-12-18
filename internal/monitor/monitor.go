@@ -167,6 +167,7 @@ type MonitorStore interface {
 	Update(ctx context.Context, m Monitor) (Monitor, error)
 	Delete(ctx context.Context, id int) error
 	RecordCheck(ctx context.Context, result CheckResult) error
+	GetStats(ctx context.Context, monitorID int) (MonitorStats, error)
 }
 
 type MonitorScheduler interface {

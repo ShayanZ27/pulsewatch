@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -92,10 +93,18 @@ func (s *PostgresStore) Create(ctx context.Context, m Monitor) (Monitor, error) 
 
 func (s *PostgresStore) ListByUser(ctx context.Context, userID int) ([]MonitorSummary, error) {
 	query := `
-	SELECT id, user_id, name, url, interval_sec, timeout_ms, is_active, webhook_url, created_at
-	FROM monitors
-	WHERE user_id = $1
-	ORDER BY created_at DESC`
+	SELECT m.id, m.user_id, m.name, m.url, m.interval_sec, m.timeout_ms, m.is_active, m.webhook_url, m.created_at,
+	       cr.is_up, cr.latency_ms, cr.checked_at
+	FROM monitors m
+	LEFT JOIN LATERAL (
+		SELECT is_up, latency_ms, checked_at
+		FROM check_results
+		WHERE monitor_id = m.id
+		ORDER BY checked_at DESC
+		LIMIT 1
+	) cr ON TRUE
+	WHERE m.user_id = $1
+	ORDER BY m.created_at DESC`
 
 	rows, err := s.pool.Query(ctx, query, userID)
 	if err != nil {
@@ -116,6 +125,9 @@ func (s *PostgresStore) ListByUser(ctx context.Context, userID int) ([]MonitorSu
 			&ms.IsActive,
 			&ms.WebhookURL,
 			&ms.CreatedAt,
+			&ms.LatestIsUp,
+			&ms.LatestLatencyMs,
+			&ms.LatestCheckedAt,
 		); err != nil {
 			return nil, fmt.Errorf("ListByUser scan: %w", err)
 		}
@@ -261,4 +273,75 @@ func (s *PostgresStore) RecordCheck(ctx context.Context, result CheckResult) err
 		return fmt.Errorf("RecordCheck: %w", err)
 	}
 	return nil
+}
+
+func (s *PostgresStore) GetStats(ctx context.Context, monitorID int) (MonitorStats, error) {
+	aggQuery := `
+	SELECT
+		COUNT(*),
+		COUNT(*) FILTER (WHERE is_up),
+		COALESCE(ROUND(AVG(latency_ms))::INT, 0)
+	FROM check_results
+	WHERE monitor_id = $1
+	  AND checked_at >= NOW() - INTERVAL '24 hours'`
+
+	var totalChecks, upChecks, avgLatencyMs int
+	if err := s.pool.QueryRow(ctx, aggQuery, monitorID).Scan(&totalChecks, &upChecks, &avgLatencyMs); err != nil {
+		return MonitorStats{}, fmt.Errorf("GetStats aggregate: %w", err)
+	}
+
+	var uptimePct float64
+	if totalChecks > 0 {
+		uptimePct = math.Round((float64(upChecks)/float64(totalChecks))*10000) / 100
+	}
+
+	recentQuery := `
+	SELECT id, status_code, is_up, latency_ms, error_message, checked_at
+	FROM check_results
+	WHERE monitor_id = $1
+	ORDER BY checked_at DESC
+	LIMIT 20`
+
+	rows, err := s.pool.Query(ctx, recentQuery, monitorID)
+	if err != nil {
+		return MonitorStats{}, fmt.Errorf("GetStats recent: %w", err)
+	}
+	defer rows.Close()
+
+	recent := make([]CheckResult, 0)
+	for rows.Next() {
+		var cr CheckResult
+		if err := rows.Scan(
+			&cr.ID,
+			&cr.StatusCode,
+			&cr.IsUp,
+			&cr.LatencyMs,
+			&cr.ErrorMessage,
+			&cr.CheckedAt,
+		); err != nil {
+			return MonitorStats{}, fmt.Errorf("GetStats recent scan: %w", err)
+		}
+		recent = append(recent, cr)
+	}
+	if err := rows.Err(); err != nil {
+		return MonitorStats{}, fmt.Errorf("GetStats recent rows: %w", err)
+	}
+
+	currentStatus := "PENDING"
+	if len(recent) > 0 {
+		if recent[0].IsUp {
+			currentStatus = "UP"
+		} else {
+			currentStatus = "DOWN"
+		}
+	}
+
+	return MonitorStats{
+		MonitorID:        monitorID,
+		CurrentStatus:    currentStatus,
+		Uptime24hPercent: uptimePct,
+		AvgLatencyMs:     avgLatencyMs,
+		TotalChecks24h:   totalChecks,
+		RecentChecks:     recent,
+	}, nil
 }

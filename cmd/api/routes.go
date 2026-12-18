@@ -48,6 +48,7 @@ func (app *application) routes() http.Handler {
 	mux.Handle("GET /monitors/{id}", protect(http.HandlerFunc(app.monitorHandler.Get)))
 	mux.Handle("PATCH /monitors/{id}", protect(http.HandlerFunc(app.monitorHandler.Update)))
 	mux.Handle("DELETE /monitors/{id}", protect(http.HandlerFunc(app.monitorHandler.Delete)))
+	mux.Handle("GET /monitors/{id}/stats", protect(http.HandlerFunc(app.monitorHandler.Stats)))
 
 	return corsMiddleware(loggingMiddleware(mux))
 }
