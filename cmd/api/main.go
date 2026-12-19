@@ -7,6 +7,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/ShayanZ27/pulsewatch/internal/alert"
 	"github.com/ShayanZ27/pulsewatch/internal/auth"
 	"github.com/ShayanZ27/pulsewatch/internal/monitor"
 	"github.com/ShayanZ27/pulsewatch/internal/scheduler"
@@ -59,7 +60,8 @@ func main() {
 	log.Println("Database schema initialized")
 
 	prober := scheduler.NewProber()
-	sched := scheduler.NewScheduler(monitorStore, prober)
+	notifier := alert.NewWebhookNotifier()
+	sched := scheduler.NewScheduler(monitorStore, prober, notifier)
 	if err := sched.StartAll(ctx); err != nil {
 		log.Fatalf("scheduler startup failed: %v", err)
 	}

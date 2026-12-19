@@ -6,12 +6,17 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ShayanZ27/pulsewatch/internal/alert"
 	"github.com/ShayanZ27/pulsewatch/internal/monitor"
 )
 
 type CheckStore interface {
 	ListActive(ctx context.Context) ([]monitor.Monitor, error)
 	RecordCheck(ctx context.Context, result monitor.CheckResult) error
+}
+
+type Notifier interface {
+	Send(ctx context.Context, webhookURL string, payload alert.AlertPayload) error
 }
 
 type Scheduler struct {
@@ -22,9 +27,10 @@ type Scheduler struct {
 	baseCancel context.CancelFunc
 	store      CheckStore
 	prober     *Prober
+	notifier   Notifier
 }
 
-func NewScheduler(store CheckStore, prober *Prober) *Scheduler {
+func NewScheduler(store CheckStore, prober *Prober, notifier Notifier) *Scheduler {
 	baseCtx, baseCancel := context.WithCancel(context.Background())
 	return &Scheduler{
 		cancels:    make(map[int]context.CancelFunc),
@@ -32,6 +38,7 @@ func NewScheduler(store CheckStore, prober *Prober) *Scheduler {
 		baseCancel: baseCancel,
 		store:      store,
 		prober:     prober,
+		notifier:   notifier,
 	}
 }
 
@@ -119,8 +126,10 @@ func (s *Scheduler) runWorker(ctx context.Context, m monitor.Monitor) {
 
 	log.Printf("[SCHEDULER] Worker started for monitor id=%d name=%q url=%s interval=%s", m.ID, m.Name, m.URL, interval)
 
+	var lastStatus *bool
+
 	// Run an immediate probe so new monitors have data right away.
-	s.executeCheck(ctx, m)
+	s.executeCheck(ctx, m, &lastStatus)
 
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
@@ -131,12 +140,19 @@ func (s *Scheduler) runWorker(ctx context.Context, m monitor.Monitor) {
 			log.Printf("[SCHEDULER] Worker exited for monitor id=%d name=%q", m.ID, m.Name)
 			return
 		case <-ticker.C:
-			s.executeCheck(ctx, m)
+			s.executeCheck(ctx, m, &lastStatus)
 		}
 	}
 }
 
-func (s *Scheduler) executeCheck(ctx context.Context, m monitor.Monitor) {
+func statusLabel(isUp bool) string {
+	if isUp {
+		return "UP"
+	}
+	return "DOWN"
+}
+
+func (s *Scheduler) executeCheck(ctx context.Context, m monitor.Monitor, lastStatus **bool) {
 	if ctx.Err() != nil {
 		return
 	}
@@ -156,9 +172,33 @@ func (s *Scheduler) executeCheck(ctx context.Context, m monitor.Monitor) {
 		return
 	}
 
-	status := "UP"
-	if !result.IsUp {
-		status = "DOWN"
+	currStatus := statusLabel(result.IsUp)
+	log.Printf("[SCHEDULER] monitor id=%d name=%q status=%s code=%d latency=%dms", m.ID, m.Name, currStatus, result.StatusCode, result.LatencyMs)
+
+	// Dispatch webhook alert asynchronously only on UP <-> DOWN state transitions.
+	if *lastStatus != nil && **lastStatus != result.IsUp && m.WebhookURL != "" && s.notifier != nil {
+		prevStatus := statusLabel(**lastStatus)
+		payload := alert.AlertPayload{
+			MonitorID:    m.ID,
+			MonitorName:  m.Name,
+			URL:          m.URL,
+			Status:       currStatus,
+			Previous:     prevStatus,
+			StatusCode:   result.StatusCode,
+			LatencyMs:    result.LatencyMs,
+			ErrorMessage: result.ErrorMessage,
+			Timestamp:    result.CheckedAt,
+		}
+
+		go func(webhookURL string, p alert.AlertPayload) {
+			if err := s.notifier.Send(context.Background(), webhookURL, p); err != nil {
+				log.Printf("[ALERT] Webhook failed for monitor id=%d (%s -> %s): %v", p.MonitorID, p.Previous, p.Status, err)
+				return
+			}
+			log.Printf("[ALERT] Webhook sent for monitor id=%d name=%q (%s -> %s)", p.MonitorID, p.MonitorName, p.Previous, p.Status)
+		}(m.WebhookURL, payload)
 	}
-	log.Printf("[SCHEDULER] monitor id=%d name=%q status=%s code=%d latency=%dms", m.ID, m.Name, status, result.StatusCode, result.LatencyMs)
+
+	isUpCopy := result.IsUp
+	*lastStatus = &isUpCopy
 }
