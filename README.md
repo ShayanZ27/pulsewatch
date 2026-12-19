@@ -1,5 +1,8 @@
 # PulseWatch — Concurrent Uptime & SLA Monitor
 
+> **Live Demo (1-Click Guest Access):** [https://pulsewatch-rho.vercel.app/?demo=1](https://pulsewatch-rho.vercel.app/?demo=1)  
+> **Live API Health:** [https://pulsewatch-ruqt.onrender.com/health](https://pulsewatch-ruqt.onrender.com/health)
+
 A production-style **Concurrent Uptime & SLA Monitoring Platform** built with **Go**, **PostgreSQL (`pgxpool`)**, and a **React + Vite + Tailwind CSS** status dashboard.
 
 PulseWatch lets authenticated users register HTTP/HTTPS endpoints to monitor at configurable intervals (`>= 10s`). A dynamic Go scheduler manages a dedicated, cancellable goroutine per active monitor — probing endpoints with per-monitor `context.WithTimeout` deadlines, recording latencies and status codes in PostgreSQL, computing 24-hour SLA metrics, and firing edge-triggered webhook alerts only on `UP ↔ DOWN` state transitions.
@@ -135,4 +138,8 @@ go test -v -race ./...
 
 ## Dashboard Screenshots
 
-> Add screenshots of your live PulseWatch dashboard (Dark & Light modes) in `docs/screenshots/` and link them here for your GitHub portfolio.
+### Dark Mode (Obsidian Theme)
+![PulseWatch Dashboard — Dark Mode](docs/dashboard-dark.png)
+
+### Light Mode
+![PulseWatch Dashboard — Light Mode](docs/dashboard-light.png)
