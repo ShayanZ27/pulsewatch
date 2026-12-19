@@ -4,6 +4,8 @@ import { ConfirmModal, HeartbeatLoader, LogoPulseSVG, PlayingHeartbeat } from '.
 
 const THEME_KEY = 'pulsewatch_theme';
 const POLL_MS = 10000;
+const DEMO_EMAIL = import.meta.env.VITE_DEMO_EMAIL || 'guest@pulsewatch.dev';
+const DEMO_PASSWORD = import.meta.env.VITE_DEMO_PASSWORD || 'GuestDemo123!';
 
 function deriveStatus(monitor, stats) {
   if (!monitor.is_active) return 'PAUSED';
@@ -29,6 +31,7 @@ export default function App() {
   const [emailInput, setEmailInput] = useState('');
   const [passwordInput, setPasswordInput] = useState('');
   const [authLoading, setAuthLoading] = useState(false);
+  const [guestLoading, setGuestLoading] = useState(false);
   const [authError, setAuthError] = useState('');
 
   // Dashboard state
@@ -135,6 +138,39 @@ export default function App() {
 
     return () => clearInterval(timer);
   }, [token, fetchDashboard]);
+
+  const handleGuestLogin = useCallback(async () => {
+    setAuthMode('login');
+    setAuthError('');
+    setEmailInput(DEMO_EMAIL);
+    setPasswordInput(DEMO_PASSWORD);
+    setGuestLoading(true);
+
+    try {
+      const loginData = await api.login(DEMO_EMAIL, DEMO_PASSWORD);
+      setSession(loginData.token, DEMO_EMAIL);
+      setTokenState(loginData.token);
+      setUserEmail(DEMO_EMAIL);
+      setEmailInput('');
+      setPasswordInput('');
+    } catch (err) {
+      setAuthError(err.message || 'Guest demo login failed');
+    } finally {
+      setGuestLoading(false);
+    }
+  }, []);
+
+  // Support direct resume link: https://<your-app>.vercel.app/?demo=1
+  useEffect(() => {
+    if (token) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('demo') === '1') {
+      params.delete('demo');
+      const cleanUrl = `${window.location.pathname}${params.toString() ? `?${params.toString()}` : ''}`;
+      window.history.replaceState({}, '', cleanUrl);
+      handleGuestLogin();
+    }
+  }, [token, handleGuestLogin]);
 
   async function handleAuthSubmit(e) {
     e.preventDefault();
@@ -475,7 +511,7 @@ export default function App() {
               </div>
               <button
                 type="submit"
-                disabled={authLoading}
+                disabled={authLoading || guestLoading}
                 className="w-full py-2.5 rounded-full text-sm font-semibold cursor-pointer hover:opacity-90 disabled:opacity-60 flex items-center justify-center gap-2"
                 style={{ backgroundColor: 'var(--pw-accent)', color: 'var(--pw-accent-text)' }}
               >
@@ -492,6 +528,31 @@ export default function App() {
                 )}
               </button>
             </form>
+
+            <div className="relative flex items-center py-1">
+              <div className="flex-grow border-t" style={{ borderColor: 'var(--pw-border)' }} />
+              <span className="px-3 text-xs" style={{ color: 'var(--pw-muted)' }}>
+                or explore immediately
+              </span>
+              <div className="flex-grow border-t" style={{ borderColor: 'var(--pw-border)' }} />
+            </div>
+
+            <button
+              type="button"
+              disabled={authLoading || guestLoading}
+              onClick={handleGuestLogin}
+              className="w-full py-2.5 rounded-full text-sm font-medium pw-elevated cursor-pointer hover:opacity-90 disabled:opacity-60 flex items-center justify-center gap-2"
+              style={{ color: 'var(--pw-text)' }}
+            >
+              {guestLoading ? (
+                <HeartbeatLoader size={18} text="Signing into Guest Demo..." />
+              ) : (
+                <>
+                  <PlayingHeartbeat size={15} />
+                  Continue as Guest (Live Demo)
+                </>
+              )}
+            </button>
           </div>
         </main>
       ) : (
