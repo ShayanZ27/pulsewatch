@@ -1,0 +1,12 @@
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+study_notes/
+UPTIME_MONITOR_BLUEPRINT.md
+web/node_modules/
+web/dist/
+*.exe
+*.test
+*.out
