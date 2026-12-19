@@ -22,8 +22,7 @@
 .DS_Store
 Thumbs.db.md
 
-frontend/node_modules/
-frontend/dist/
-
 UPTIME_MONITOR_BLUEPRINT.md
 study_notes/
+web/node_modules/
+web/dist/
