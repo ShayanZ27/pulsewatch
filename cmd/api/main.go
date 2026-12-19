@@ -2,9 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/ShayanZ27/pulsewatch/internal/alert"
@@ -16,17 +20,23 @@ import (
 )
 
 func main() {
+	if err := run(); err != nil {
+		log.Fatal(err)
+	}
+}
+
+func run() error {
 	// Soft-load .env for local development; ignore if absent (e.g., Docker/production).
 	_ = godotenv.Load()
 
 	dbURL := os.Getenv("DATABASE_URL")
 	if dbURL == "" {
-		log.Fatal("DATABASE_URL environment variable is required")
+		return errors.New("DATABASE_URL environment variable is required")
 	}
 
 	jwtSecret := os.Getenv("JWT_SECRET")
 	if jwtSecret == "" {
-		log.Fatal("JWT_SECRET environment variable is required")
+		return errors.New("JWT_SECRET environment variable is required")
 	}
 
 	port := os.Getenv("PORT")
@@ -34,38 +44,40 @@ func main() {
 		port = "8080"
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
+	startupCtx, cancelStartup := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancelStartup()
 
-	pool, err := pgxpool.New(ctx, dbURL)
+	pool, err := pgxpool.New(startupCtx, dbURL)
 	if err != nil {
-		log.Fatalf("unable to create connection pool: %v", err)
+		return fmt.Errorf("unable to create connection pool: %w", err)
 	}
-	defer pool.Close()
+	defer func() {
+		pool.Close()
+		log.Println("[SHUTDOWN] PostgreSQL connection pool closed")
+	}()
 
-	if err := pool.Ping(ctx); err != nil {
-		log.Fatalf("unable to ping database: %v", err)
+	if err := pool.Ping(startupCtx); err != nil {
+		return fmt.Errorf("unable to ping database: %w", err)
 	}
 	log.Println("Connected to PostgreSQL")
 
 	authStore := auth.NewStore(pool)
-	if err := authStore.InitSchema(ctx); err != nil {
-		log.Fatalf("auth schema init failed: %v", err)
+	if err := authStore.InitSchema(startupCtx); err != nil {
+		return fmt.Errorf("auth schema init failed: %w", err)
 	}
 
 	monitorStore := monitor.NewPostgresStore(pool)
-	if err := monitorStore.InitSchema(ctx); err != nil {
-		log.Fatalf("monitor schema init failed: %v", err)
+	if err := monitorStore.InitSchema(startupCtx); err != nil {
+		return fmt.Errorf("monitor schema init failed: %w", err)
 	}
 	log.Println("Database schema initialized")
 
 	prober := scheduler.NewProber()
 	notifier := alert.NewWebhookNotifier()
 	sched := scheduler.NewScheduler(monitorStore, prober, notifier)
-	if err := sched.StartAll(ctx); err != nil {
-		log.Fatalf("scheduler startup failed: %v", err)
+	if err := sched.StartAll(startupCtx); err != nil {
+		return fmt.Errorf("scheduler startup failed: %w", err)
 	}
-	defer sched.Stop()
 
 	app := &application{
 		pool:           pool,
@@ -83,8 +95,43 @@ func main() {
 		IdleTimeout:       60 * time.Second,
 	}
 
-	log.Printf("PulseWatch API listening on http://localhost:%s", port)
-	if err := srv.ListenAndServe(); err != nil {
-		log.Fatalf("server failed: %v", err)
+	signalCtx, stopSignals := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
+
+	serverErr := make(chan error, 1)
+	go func() {
+		log.Printf("PulseWatch API listening on http://localhost:%s", port)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serverErr <- err
+		}
+		close(serverErr)
+	}()
+
+	select {
+	case err := <-serverErr:
+		sched.Stop()
+		if err != nil {
+			return fmt.Errorf("server failed: %w", err)
+		}
+		return nil
+	case <-signalCtx.Done():
+		log.Println("[SHUTDOWN] Signal received, shutting down gracefully...")
 	}
+
+	// 1. Stop accepting new HTTP requests and drain in-flight requests.
+	shutdownCtx, cancelShutdown := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancelShutdown()
+
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+		log.Printf("[SHUTDOWN] HTTP server forced shutdown: %v", err)
+	} else {
+		log.Println("[SHUTDOWN] HTTP server stopped")
+	}
+
+	// 2. Stop all monitor worker goroutines and wait for them to exit.
+	sched.Stop()
+
+	// 3. Deferred pool.Close() runs now after all HTTP handlers and workers have exited.
+	log.Println("[SHUTDOWN] PulseWatch exited cleanly")
+	return nil
 }
